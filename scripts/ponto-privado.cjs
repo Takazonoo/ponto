@@ -38,7 +38,7 @@ async function askEmails() {
   const input = createInterface({input: process.stdin, output: process.stdout});
   try {
     const emails = [];
-    for (const prompt of ['Seu e-mail: ', 'E-mail da sua namorada: ']) {
+    for (const prompt of ['Seu e-mail: ', 'E-mail da segunda pessoa convidada: ']) {
       const email = (await input.question(prompt)).trim().toLowerCase();
       if (email.length > 254 || !configuredEmail.test(email)) {
         throw new Error('Informe um endereço de e-mail completo, sem curingas ou listas.');
