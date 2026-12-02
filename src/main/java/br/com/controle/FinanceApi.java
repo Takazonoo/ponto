@@ -24,8 +24,11 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api")
 public class FinanceApi {
     private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
-    private static final Set<String> CATEGORIES = Set.of("Alimentação", "Moradia", "Transporte",
-        "Jogos", "Entretenimento", "Vestuário", "Saúde", "Trabalho", "Outros");
+    private static final Set<String> CATEGORIES = Set.of("Água", "Alimentação", "Assinaturas",
+        "Condomínio", "Cuidados pessoais", "Dívida", "Educação", "Energia", "Entretenimento",
+        "Estilo de vida", "Farmácia", "Impostos e taxas", "Internet", "Investimento", "Jogos",
+        "Lazer", "Moradia", "Pets", "Plano de saúde", "Presentes e doações", "Saúde",
+        "Suplementos", "Trabalho", "Transporte", "Vestuário", "Outros");
     private final JdbcTemplate db;
     private final AuthRateLimit authRateLimit;
     private final RegistrationPolicy registration;

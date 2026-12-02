@@ -24,7 +24,9 @@ function loadIcons() {
   });
 }
 
-const categories = ['Alimentação','Moradia','Transporte','Jogos','Entretenimento','Vestuário','Saúde','Trabalho','Outros'];
+const categories = ['Água','Alimentação','Assinaturas','Condomínio','Cuidados pessoais','Dívida','Educação','Energia',
+  'Entretenimento','Estilo de vida','Farmácia','Impostos e taxas','Internet','Investimento','Jogos','Lazer','Moradia','Pets',
+  'Plano de saúde','Presentes e doações','Saúde','Suplementos','Trabalho','Transporte','Vestuário','Outros'];
 const methods = {PIX:'Pix', CREDIT:'Crédito', DEBIT:'Débito', CASH:'Dinheiro', BOLETO:'Boleto'};
 const palette = ['#416449','#9aaa65','#af7739','#668d85','#977859','#78964b','#777e60','#898368','#a05747'];
 const pages = {
@@ -211,8 +213,12 @@ function weekPanel(entries) {
 }
 function breakdown(expenses) {
   const total = sum(expenses);
-  const groups = categories.map(name=>[name,sum(expenses.filter(e=>e.category===name))])
+  let groups = categories.map(name=>[name,sum(expenses.filter(e=>e.category===name))])
     .filter(([,amount])=>amount>0).sort((a,b)=>b[1]-a[1]);
+  if (groups.length > palette.length) {
+    const rest = groups.slice(palette.length-1);
+    groups = [...groups.slice(0,palette.length-1),['Demais categorias',rest.reduce((t,[,amount])=>t+amount,0)]];
+  }
   let start=0;
   const segments=groups.map(([,amount],index)=>{
     const share=index===groups.length-1 ? Math.max(0,100-start) : amount/total*100;
