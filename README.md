@@ -8,7 +8,7 @@
 ![Render](https://img.shields.io/badge/Render-hospedagem-315747)
 ![Neon](https://img.shields.io/badge/Neon-PostgreSQL-18754E)
 
-O Ponto é um aplicativo web de controle pessoal de gastos. Registre receitas e despesas, acompanhe seu saldo e a fatura do cartão e consulte ou imprima relatórios mensais. A demonstração pública usa dados fictícios. O piloto hospedado usa cadastro por convite.
+O Ponto é um aplicativo web de controle pessoal de gastos. Registre receitas e despesas, acompanhe o saldo e a fatura de até seis cartões e consulte ou imprima relatórios mensais por cartão ou consolidados. A demonstração pública usa dados fictícios. O piloto hospedado usa cadastro por convite.
 
 **[Abrir o Ponto](https://ponto-4tz8.onrender.com/)** · [Arquitetura](#arquitetura) · [Tecnologias](#tecnologias)
 
@@ -62,16 +62,19 @@ O Spring Boot serve as páginas e a API no mesmo domínio. As páginas públicas
 
 | Tabela | Responsabilidade |
 | --- | --- |
-| `profiles` | Conta do usuário, credenciais protegidas e saldo inicial |
-| `entries` | Receitas e despesas com categoria, meio de pagamento, valor e data |
-| `invoice_payments` | Pagamentos das faturas por conta e mês de referência |
+| `profiles` | Conta do usuário e credenciais protegidas |
+| `cards` | Até seis cartões por conta, cada um com nome, saldo inicial e dias de fechamento e vencimento |
+| `entries` | Receitas e despesas com cartão, categoria, meio de pagamento, valor e data |
+| `invoice_cycles` | Datas de fechamento e vencimento de cada fatura por cartão e mês de referência |
+| `invoice_payments` | Pagamentos das faturas por cartão e mês de referência |
 | `auth_rate_limits` | Controle de tentativas de autenticação e cadastro |
 
-O esquema está em [schema.sql](https://github.com/Takazonoo/ponto/blob/main/src/main/resources/schema.sql) e as permissões do usuário da aplicação estão em [grants-hosted.sql](https://github.com/Takazonoo/ponto/blob/main/scripts/grants-hosted.sql).
+O esquema está em [schema.sql](https://github.com/Takazonoo/ponto/blob/main/src/main/resources/schema.sql), com as migrações [card-payments.sql](https://github.com/Takazonoo/ponto/blob/main/src/main/resources/card-payments.sql) e [multiple-cards.sql](https://github.com/Takazonoo/ponto/blob/main/src/main/resources/multiple-cards.sql), e as permissões do usuário da aplicação estão em [grants-hosted.sql](https://github.com/Takazonoo/ponto/blob/main/scripts/grants-hosted.sql).
 
 ## Regras desta versão
 
-- Cada perfil tem uma conta e um cartão. O banco registra o proprietário dos lançamentos e a API usa a sessão autenticada para limitar a consulta e edição.
-- O saldo é calculado com base no saldo inicial, nas movimentações à vista e nos pagamentos de fatura. Informe como saldo inicial o valor anterior ao primeiro lançamento.
-- A fatura reúne as compras no crédito do mês civil. Ela fecha no último dia e vence no dia 10 do mês seguinte. O pagamento integral pode ser registrado após o fechamento. As compras de uma fatura paga ficam bloqueadas para edição.
+- Cada perfil pode ter até seis cartões, com saldo, faturas e lançamentos separados. O banco exige que o cartão de cada lançamento pertença à mesma conta, e a API usa a sessão autenticada para limitar a consulta e edição.
+- O saldo de cada cartão é calculado com base no saldo inicial, nas movimentações à vista e nos pagamentos de fatura. Informe como saldo inicial o valor anterior ao primeiro lançamento.
+- Cada cartão tem dia de fechamento e de vencimento próprios. A compra feita até o dia do fechamento entra na fatura daquele mês. O pagamento integral pode ser registrado após o fechamento e baixa só a fatura daquele cartão. As compras de uma fatura paga ficam bloqueadas para edição.
+- O relatório mensal pode ser tirado de um cartão, de alguns ou de todos, com um resumo por cartão e o total.
 - O servidor escuta em loopback por padrão. Em um ambiente HTTPS, configure `COOKIE_SECURE=true` e defina o endereço de escuta com `SERVER_ADDRESS` conforme a infraestrutura.

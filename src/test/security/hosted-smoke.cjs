@@ -57,6 +57,8 @@ async function checkRendering({html, script, session, dashboard}) {
   const overview = elements.get('view').innerHTML;
   assert.match(overview, /Almoço &lt;exemplo&gt; &amp; café/);
   assert.doesNotMatch(overview, /<exemplo>|style="/);
+  assert.match(elements.get('card').innerHTML, /Cartão &lt;b&gt;A&lt;\/b&gt;/);
+  assert.doesNotMatch(elements.get('card').innerHTML, /<b>/);
   events.get('pagehide')();
   assert.equal(elements.get('view').innerHTML, '');
   assert.equal(elements.get('profile-name').textContent, 'Conta');
@@ -102,6 +104,8 @@ async function test() {
   await stranger('/api/register',{method:'POST',body:profileA,status:409});
   await a('/api/balance',{method:'POST',body:{amount:1000},token:'outro-token',status:403});
   await a('/api/balance',{method:'POST',body:{amount:1000}});
+  const cardA=(await a(month)).data.cardId;
+  await a('/api/cards/'+cardA,{method:'POST',body:{name:'Cartão <b>A</b>',closeDay:31,dueDay:10,initialBalance:1000}});
   const entry={kind:'EXPENSE', description:'Almoço <exemplo> & café', amount:42.9, category:'Alimentação',
     method:'CREDIT', day:today};
   await a('/api/entries',{method:'POST',body:entry});
@@ -147,6 +151,51 @@ async function test() {
   await b('/api/entries/'+february.entries[0].id,{method:'DELETE',status:400});
   assert.equal((await b('/api/dashboard?month=2025-02')).data.entries[0].locked,true);
   assert.equal((await a('/api/dashboard?month=2025-02')).data.card.closeDay,31);
+
+  // Vários cartões: autenticação, CSRF, limite e isolamento entre contas.
+  const cardB=(await b(month)).data.cardId;
+  const newCard={name:'Reserva',closeDay:5,dueDay:12,initialBalance:0};
+  await stranger('/api/cards',{method:'POST',body:newCard,status:401});
+  await stranger('/api/cards/'+cardA,{method:'DELETE',status:401});
+  await stranger('/api/report?month='+today.slice(0,7),{status:401});
+  await a('/api/cards',{method:'POST',body:newCard,token:'outro-token',status:403});
+  await a('/api/cards/'+cardA,{method:'DELETE',token:'outro-token',status:403});
+  await a('/api/cards/'+cardA,{method:'POST',body:{...newCard,name:'x'},token:'outro-token',status:403});
+  const extra=[];
+  for (const name of ['Dois','Três','Quatro','Cinco','Seis']) {
+    extra.push((await a('/api/cards',{method:'POST',body:{...newCard,name}})).data.id);
+    if (name==='Dois') await a('/api/cards',{method:'POST',body:{...newCard,name:'dois'},status:409});
+  }
+  await a('/api/cards',{method:'POST',body:{...newCard,name:'Sete'},status:400});
+  await b(month+'&card='+cardA,{status:404});
+  await b('/api/report?month='+today.slice(0,7)+'&cards='+cardA,{status:404});
+  await b('/api/report?month='+today.slice(0,7)+'&cards='+cardB+','+cardA,{status:404});
+  await b('/api/card/preview?day='+today+'&card='+cardA,{status:404});
+  await b('/api/entries',{method:'POST',body:{...entry,cardId:cardA},status:404});
+  await b('/api/invoice/pay?month='+priorDay.slice(0,7)+'&card='+cardA,{method:'POST',status:404});
+  await b('/api/balance?card='+cardA,{method:'POST',body:{amount:1},status:404});
+  await b('/api/card?card='+cardA,{method:'POST',body:{closeDay:1,dueDay:2},status:404});
+  await b('/api/cards/'+cardA,{method:'POST',body:{...newCard,name:'Invadido'},status:404});
+  await b('/api/cards/'+extra[0],{method:'DELETE',status:404});
+  await b('/api/cards/'+cardB,{method:'DELETE',status:400});
+  await a('/api/entries',{method:'POST',body:{...entry,id:dashboardA.entries[0].id,cardId:cardB},status:404});
+  const own=(await a('/api/dashboard'+previousInvoice)).data;
+  assert.equal(own.cards.length,6);
+  assert.equal(own.cards.find(card=>card.id===cardA).name,'Cartão <b>A</b>');
+  assert.equal(own.invoice,42.9);
+  const report=(await a('/api/report'+previousInvoice)).data;
+  assert.equal(report.cards.length,6);
+  assert.ok(report.entries.length>0 && report.entries.every(item=>item.description===entry.description));
+  assert.equal((await b('/api/report'+previousInvoice)).data.cards.length,1);
+  // Excluir um cartão que já teve ciclo de fatura funciona com a conta restrita do banco.
+  const temp=extra.at(-1);
+  await a('/api/entries',{method:'POST',body:{...entry,cardId:temp}});
+  const tempEntries=(await a(month+'&card='+temp)).data.entries;
+  assert.equal(tempEntries.length,1);
+  await a('/api/cards/'+temp,{method:'DELETE',status:400});
+  await a('/api/entries/'+tempEntries[0].id,{method:'DELETE'});
+  await a('/api/cards/'+temp,{method:'DELETE'});
+  assert.equal((await a(month)).data.cards.length,5);
   await a('/api/logout',{method:'POST'});
   assert.equal((await fetch(origin+month,{headers:{Cookie:activeA.cookie}})).status,401);
 
@@ -160,7 +209,7 @@ async function test() {
   await b('/api/login',{method:'POST',body:profileB});
   assert.equal((await b(month)).data.name,'Pessoa B');
 
-  console.log('OK: cookies seguros, cadastro por convite, CSRF, isolamento, revogação e limite independente por conta.');
+  console.log('OK: cookies seguros, cadastro por convite, CSRF, isolamento, revogação e limite independente por conta e cartões isolados por conta.');
 }
 
 test().catch(error => { console.error(error); process.exitCode=1; });

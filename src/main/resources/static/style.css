@@ -54,6 +54,18 @@ h1 {font-size:clamp(2.4rem,4.25vw,4.25rem);line-height:1.08;letter-spacing:-.07e
 .period input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .period:focus-within {outline:2px solid var(--lime);outline-offset:2px}
 .period input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:auto;height:auto;cursor:pointer}
+.card-picker {text-transform:none}
+.card-picker select {appearance:none;-webkit-appearance:none;border:0;background:transparent;color:inherit;font-weight:700;padding:0 2px;max-width:190px;text-overflow:ellipsis;cursor:pointer}
+.card-picker select:focus {outline:none}
+.card-picker option {color:var(--ink);background:#fcfdf9}
+.report-picker {margin-bottom:14px}
+.card-options {display:flex;flex-wrap:wrap;gap:8px}
+.card-option {display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid #c7d7c1;border-radius:20px;background:#fcfdf9;font-weight:700;font-size:.85rem;cursor:pointer}
+.card-option input {margin:0;accent-color:#344e39}
+.card-option:has(input:checked) {background:#dce9ce;border-color:#8ca679}
+.report-scope {color:#e0ebd9;font-weight:700;margin:0 0 12px}
+.report-stack {display:grid;gap:14px}
+.summary-total td {font-weight:800;background:#e9efe1}
 
 .metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid #dfedcb45;margin-bottom:20px;color:#f8fcf1}
 .metric {padding:15px 16px 0;min-width:0;border-left:1px solid #dfedcb43}
@@ -155,7 +167,8 @@ dialog::backdrop {background:#14231ab0}
 @media print {
   :root,body {background:white;color:#192619}
   body {margin:0;width:100%;box-shadow:none}
-  .site-header,.button,#notice {display:none!important}
+  .site-header,.button,#notice,.report-picker,.card-picker {display:none!important}
+  .report-scope {color:var(--ink)}
   .content {padding:0}
   .intro,.intro p,.period {color:var(--ink)}
   .card {box-shadow:none;break-inside:avoid}

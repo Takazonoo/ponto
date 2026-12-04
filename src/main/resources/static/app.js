@@ -32,10 +32,13 @@ const palette = ['#416449','#9aaa65','#af7739','#668d85','#977859','#78964b','#7
 const pages = {
   visao: ['Visão geral','Acompanhe seu dinheiro em um só lugar.'],
   lancamentos: ['Lançamentos','Consulte e organize suas receitas e despesas.'],
-  conta: ['Minha conta','Veja o saldo calculado e as movimentações da conta.'],
+  conta: ['Minha conta','Veja o saldo e as movimentações do cartão selecionado.'],
   fatura: ['Fatura do cartão','Acompanhe as compras no crédito e a situação da fatura.'],
-  relatorios: ['Relatórios','Veja como seus gastos se distribuem por dia e categoria.']
+  relatorios: ['Relatórios','Veja um cartão, alguns ou todos juntos, por dia e categoria.'],
+  cartoes: ['Cartões','Até seis cartões, cada um com saldo, fatura e lançamentos próprios.']
 };
+const MAX_CARDS = 6;
+const DEMO_CARD = {id:0,name:'Cartão principal',closeDay:31,dueDay:10,initialBalance:789.20};
 const brl = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const monthFormat = new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
 const dateFormat = new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeZone:'UTC'});
@@ -64,6 +67,10 @@ let weekOffset = 0;
 let action;
 let dialogBusy = false;
 let filters = {search:'',category:'',method:''};
+let cardId = null;
+let reportCards = null;
+let reportData = null;
+let reportRequest = 0;
 
 function seedDemo() {
   const demoMonth=today.slice(0,7);
@@ -83,7 +90,7 @@ function seedDemo() {
     ['EXPENSE','Pedido de jantar',59.90,'Alimentação','CREDIT',27]
   ];
   return rows.map(([kind,description,amount,category,method,day]) =>
-    ({id:demoNextId++,kind,description,amount,category,method,
+    ({id:demoNextId++,cardId:DEMO_CARD.id,kind,description,amount,category,method,
       day:`${demoMonth}-${String(Math.min(day,dayLimit)).padStart(2,'0')}`}));
 }
 
@@ -92,13 +99,21 @@ function localDemo() {
   const entries=demoEntries.filter(entry=>(entry.reportDay ?? entry.day).startsWith(month))
     .sort((a,b)=>(b.reportDay ?? b.day).localeCompare(a.reportDay ?? a.day) || b.id-a.id);
   const cash=demoEntries.filter(entry=>entry.method!=='CREDIT');
-  const initialBalance=789.20;
+  const initialBalance=DEMO_CARD.initialBalance;
   const balance=initialBalance+sum(cash.filter(e=>e.kind==='INCOME'))-sum(cash.filter(e=>e.kind==='EXPENSE'));
   const next = date(`${month}-01`);
   next.setUTCMonth(next.getUTCMonth()+1,10);
-  return {name:'',today,month,balance,initialBalance,
+  return {name:'',today,month,balance,initialBalance,cardId:DEMO_CARD.id,cards:[DEMO_CARD],
+    card:{closeDay:DEMO_CARD.closeDay,dueDay:DEMO_CARD.dueDay},
     invoice:sum(entries.filter(e=>e.method==='CREDIT')),dueDate:next.toISOString().slice(0,10),payment:null,entries};
 }
+function demoReport() {
+  const {entries,balance,invoice,dueDate}=dashboard;
+  return {cards:[{id:DEMO_CARD.id,name:DEMO_CARD.name,balance,invoice,dueDate,paid:false,
+    income:sum(entries.filter(e=>e.kind==='INCOME')),expenses:sum(entries.filter(e=>e.kind==='EXPENSE'))}],entries};
+}
+const currentCard = () => dashboard.cards.find(card=>card.id===dashboard.cardId) ?? dashboard.cards[0];
+const cardQuery = () => `card=${encodeURIComponent(dashboard.cardId)}`;
 
 async function api(path, method='GET', body) {
   const headers = method==='GET' ? {} : {'X-CSRF-Token':csrf,'Content-Type':'application/json'};
@@ -118,12 +133,20 @@ function notice(message='') {
   $('notice').hidden = !message;
 }
 
+function resetCards() {
+  cardId=null;
+  reportCards=null;
+  reportData=null;
+}
+
 function discardPrivateView() {
   requestId++;
   dashboard=null;
   $('view').replaceChildren();
   $('profile-name').textContent='Conta';
   $('avatar').textContent='P';
+  $('card').replaceChildren();
+  reportData=null;
   $('page-title').textContent=pages[activePage][0];
   if ($('modal').open) $('modal').close();
   $('fields').replaceChildren();
@@ -140,17 +163,26 @@ async function refresh() {
     return;
   }
   try {
-    const data = await api(`/dashboard?month=${encodeURIComponent(month)}`);
+    const selected = cardId===null ? '' : `&card=${encodeURIComponent(cardId)}`;
+    const data = await api(`/dashboard?month=${encodeURIComponent(month)}${selected}`);
     if (id !== requestId) return;
     dashboard = data;
+    cardId = data.cardId;
+    reportData = null;
     today = data.today;
     render();
   } catch (error) {
     if (id !== requestId) return;
+    if (error.status === 404 && cardId !== null) {
+      cardId = null;
+      await refresh();
+      return;
+    }
     if (error.status === 401) {
       discardPrivateView();
       signedIn = false;
       csrf = '';
+      resetCards();
       dashboard = localDemo();
       render();
     }
@@ -233,9 +265,9 @@ function charts(expenses) {
   return `<div class="charts"><section class="card panel"><header class="panel-head"><div><h2>Gastos ao longo do mês</h2><p class="subtitle">Total de despesas por dia</p></div></header>${dailyChart(expenses)}</section>
     <section class="card panel"><header class="panel-head"><div><h2>Gastos por categoria</h2><p class="subtitle">Participação no total do mês</p></div></header>${breakdown(expenses)}</section></div>`;
 }
-function table(entries, editable=false) {
+function table(entries, editable=false, cardNames=null) {
   if (!entries.length) return '<p class="empty">Nenhum lançamento encontrado.</p>';
-  return `<div class="table-wrap"><table><thead><tr><th scope="col">Descrição</th><th scope="col">Categoria</th><th scope="col">Data</th><th scope="col">Pagamento</th><th scope="col">Valor</th>${editable?'<th scope="col">Ações</th>':''}</tr></thead>
+  return `<div class="table-wrap"><table><thead><tr><th scope="col">Descrição</th>${cardNames?'<th scope="col">Cartão</th>':''}<th scope="col">Categoria</th><th scope="col">Data</th><th scope="col">Pagamento</th><th scope="col">Valor</th>${editable?'<th scope="col">Ações</th>':''}</tr></thead>
     <tbody>${entries.map(entry=>{
       const income=entry.kind==='INCOME';
       const locked=entry.locked ?? (dashboard.payment && entry.method==='CREDIT');
@@ -244,7 +276,7 @@ function table(entries, editable=false) {
         <button class="icon-button" type="button" data-command="delete" data-id="${entry.id}">${icon('trash')} Excluir</button>
       </div>`;
       const installment=entry.installmentCount ? ` · ${entry.installmentNumber}/${entry.installmentCount}` : '';
-      return `<tr><td><span class="row-label"><span class="tile ${income?'green':'purple'}">${icon(income?'down':'up')}</span>${escape(entry.description)}</span></td><td><span class="tag">${escape(entry.category)}</span></td><td>${fmt(entry.day)}</td><td>${methods[entry.method]}${installment}</td><td class="${income?'income':''}"><strong>${income?'+':'−'} ${money(entry.amount)}</strong></td>${editable?`<td>${actions}</td>`:''}</tr>`;
+      return `<tr><td><span class="row-label"><span class="tile ${income?'green':'purple'}">${icon(income?'down':'up')}</span>${escape(entry.description)}</span></td>${cardNames?`<td>${escape(cardNames.get(entry.cardId))}</td>`:''}<td><span class="tag">${escape(entry.category)}</span></td><td>${fmt(entry.day)}</td><td>${methods[entry.method]}${installment}</td><td class="${income?'income':''}"><strong>${income?'+':'−'} ${money(entry.amount)}</strong></td>${editable?`<td>${actions}</td>`:''}</tr>`;
     }).join('')}</tbody></table></div>`;
 }
 const panel = (title,subtitle,content,button='') => `<section class="card panel"><header class="panel-head"><div><h2>${title}</h2><p class="subtitle">${subtitle}</p></div>${button}</header>${content}</section>`;
@@ -275,6 +307,9 @@ function render() {
   $('page-description').textContent=description;
   $('month').value=month;
   $('month-label').textContent=monthFormat.format(date(`${month}-01`));
+  const card=currentCard();
+  $('card').innerHTML=optionList(dashboard.cards.map(item=>[String(item.id),item.name]),String(card.id));
+  $('card').value=String(card.id);
   $('demo-tag').hidden=signedIn;
   $('profile-name').textContent=signedIn?name:'Entrar';
   $('avatar').textContent=signedIn?name.charAt(0).toUpperCase():'P';
@@ -286,7 +321,7 @@ function render() {
   const view=$('view');
   switch(activePage) {
     case 'visao':
-      view.innerHTML=`<div class="metrics">${metric('Saldo atual',balance,'Conta principal','wallet')}
+      view.innerHTML=`<div class="metrics">${metric('Saldo atual',balance,escape(card.name),'wallet')}
         ${metric('Receitas do mês',sum(income),'Entradas registradas','down')}
         ${metric('Gastos do mês',sum(expenses),'Despesas registradas','up')}
         ${metric('Fatura do mês',invoice,invoiceStatus,'card')}</div>
@@ -305,27 +340,111 @@ function render() {
       filterRows();
       break;
     case 'conta':
-      view.innerHTML=`<section class="card panel details"><div><h2>Conta principal</h2><p class="subtitle">O saldo atual considera todos os meses registrados.</p></div>
+      view.innerHTML=`<section class="card panel details"><div><h2>Conta · ${escape(card.name)}</h2><p class="subtitle">O saldo deste cartão considera todos os meses registrados nele. Os outros cartões têm saldo próprio.</p></div>
         ${details([['Saldo atual',money(balance)],['Saldo inicial',money(initialBalance)],['Entradas no mês',money(sum(income))],['Despesas à vista no mês',money(sum(expenses.filter(e=>e.method!=='CREDIT')))]])}
         <button class="button secondary" data-command="balance">Ajustar saldo inicial</button></section>
         ${panel('Movimentações da conta','Receitas e despesas à vista do mês. Faturas pagas são exibidas na área do cartão.',table(entries.filter(e=>e.method!=='CREDIT')))}`;
       break;
     case 'fatura':
-      view.innerHTML=`<section class="card panel details"><div><h2>Cartão principal</h2><p class="subtitle">Compras a partir de ${fmt(iso(moveDay(cycleClose,1)))} entram na próxima fatura.</p></div>
+      view.innerHTML=`<section class="card panel details"><div><h2>${escape(card.name)}</h2><p class="subtitle">Compras a partir de ${fmt(iso(moveDay(cycleClose,1)))} entram na próxima fatura.</p></div>
         ${details([['Total',money(invoice)],['Status',invoiceStatus],['Fechamento',fmt(cycleClose)],['Vencimento',fmt(dueDate)],...(payment?[['Pago em',fmt(payment.paidOn)]]:[])])}
         <button class="button secondary" type="button" data-command="card">Configurar ciclo</button>
         ${isClosed&&invoice>0&&!payment?'<button class="button primary" data-command="pay">Registrar pagamento</button>':''}</section>
         ${panel('Compras no crédito','Lançamentos incluídos nesta fatura',table(credit))}`;
       break;
-    case 'relatorios': {
-      const rows=categories.map(category=>[category,expenses.filter(e=>e.category===category)]).filter(([,group])=>group.length);
-      view.innerHTML=`${charts(expenses)}${panel('Despesas por categoria','Detalhamento do mês selecionado',rows.length?`<div class="table-wrap"><table><thead><tr><th scope="col">Categoria</th><th scope="col">Lançamentos</th><th scope="col">Total</th></tr></thead><tbody>${rows.map(([category,group])=>`<tr><td>${category}</td><td>${group.length}</td><td><strong>${money(sum(group))}</strong></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">Sem despesas no mês.</p>')}`;
-      view.querySelector('section:last-child .panel-head').insertAdjacentHTML('beforeend',
-        '<button type="button" class="button secondary" data-command="print">Imprimir relatório</button>');
+    case 'relatorios':
+      view.innerHTML=reportView();
       break;
-    }
+    case 'cartoes':
+      view.innerHTML=cardsView();
+      break;
   }
   loadIcons();
+}
+
+function selectedReportCards() {
+  const ids=dashboard.cards.map(card=>card.id);
+  const chosen=(reportCards ?? [dashboard.cardId]).filter(id=>ids.includes(id));
+  return chosen.length ? chosen : [dashboard.cardId];
+}
+const reportKey = () => `${month}|${selectedReportCards().join(',')}`;
+async function loadReport() {
+  const id=++reportRequest;
+  const key=reportKey();
+  try {
+    const data=await api(`/report?month=${encodeURIComponent(month)}&cards=${selectedReportCards().join(',')}`);
+    if (id!==reportRequest) return;
+    reportData={...data,key};
+    if (activePage==='relatorios') render();
+  } catch (error) {
+    if (id===reportRequest) notice(error.message);
+  }
+}
+function reportView() {
+  const chosen=selectedReportCards();
+  const picker=dashboard.cards.length>1 ? `<section class="card panel report-picker"><header class="panel-head"><div><h2>Cartões no relatório</h2><p class="subtitle">Escolha um cartão, alguns ou todos.</p></div>
+    <button type="button" class="button secondary" data-command="report-all">Todos os cartões</button></header>
+    <div class="card-options">${dashboard.cards.map(card=>`<label class="card-option"><input type="checkbox" name="report-card" value="${card.id}"${chosen.includes(card.id)?' checked':''}>${escape(card.name)}</label>`).join('')}</div></section>` : '';
+  const data=signedIn ? (reportData?.key===reportKey() ? reportData : null) : demoReport();
+  if (!data) {
+    loadReport();
+    return `${picker}<p class="empty">Carregando relatório…</p>`;
+  }
+  const names=new Map(dashboard.cards.map(card=>[card.id,card.name]));
+  const several=data.cards.length>1;
+  const expenses=data.entries.filter(e=>e.kind==='EXPENSE');
+  const rows=categories.map(category=>[category,expenses.filter(e=>e.category===category)]).filter(([,group])=>group.length);
+  const totals=['income','expenses','invoice','balance'].map(key=>data.cards.reduce((total,card)=>total+Math.round(Number(card[key])*100),0)/100);
+  const summary=`<div class="table-wrap"><table><thead><tr><th scope="col">Cartão</th><th scope="col">Receitas</th><th scope="col">Despesas</th><th scope="col">Fatura do mês</th><th scope="col">Saldo atual</th></tr></thead>
+    <tbody>${data.cards.map(card=>`<tr><td><strong>${escape(card.name)}</strong></td><td class="income">${money(card.income)}</td><td>${money(card.expenses)}</td><td>${money(card.invoice)}${card.paid?' <span class="tag">Paga</span>':''}</td><td>${money(card.balance)}</td></tr>`).join('')}
+    ${several?`<tr class="summary-total"><td>Total</td>${totals.map(value=>`<td>${money(value)}</td>`).join('')}</tr>`:''}</tbody></table></div>`;
+  const categoryTable=rows.length?`<div class="table-wrap"><table><thead><tr><th scope="col">Categoria</th><th scope="col">Lançamentos</th><th scope="col">Total</th></tr></thead><tbody>${rows.map(([category,group])=>`<tr><td>${category}</td><td>${group.length}</td><td><strong>${money(sum(group))}</strong></td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">Sem despesas no mês.</p>';
+  const scope=data.cards.map(card=>card.name).join(', ');
+  return `${picker}<p class="report-scope">${several?'Relatório consolidado':'Relatório'} de ${monthFormat.format(date(`${month}-01`))} · ${escape(scope)}</p>
+    ${charts(expenses)}
+    <div class="report-stack">${panel(several?'Resumo por cartão':'Resumo do cartão','Valores do mês selecionado. O saldo considera todos os meses.',summary,
+      '<button type="button" class="button secondary" data-command="print">Imprimir relatório</button>')}
+    ${panel('Despesas por categoria',several?'Soma dos cartões selecionados':'Detalhamento do mês selecionado',categoryTable)}
+    ${panel('Lançamentos do relatório','Crédito aparece no mês da fatura. A coluna Data mostra a data da compra.',table(data.entries,false,several?names:null))}</div>`;
+}
+
+function cardsView() {
+  const count=dashboard.cards.length;
+  const rows=dashboard.cards.map(card=>{
+    const selected=card.id===dashboard.cardId;
+    return `<tr><td><span class="row-label"><span class="tile">${icon('card')}</span>${escape(card.name)}</span>${selected?' <span class="tag">Selecionado</span>':''}</td>
+      <td>Dia ${card.closeDay}</td><td>Dia ${card.dueDay}</td><td>${money(card.initialBalance)}</td>
+      <td><div class="row-actions">${selected?'':`<button class="icon-button" type="button" data-command="use-card" data-id="${card.id}">${icon('chevron')} Abrir</button>`}
+        <button class="icon-button" type="button" data-command="edit-card" data-id="${card.id}">${icon('edit')} Editar</button>
+        ${count>1?`<button class="icon-button" type="button" data-command="delete-card" data-id="${card.id}">${icon('trash')} Excluir</button>`:''}</div></td></tr>`;
+  }).join('');
+  return panel('Seus cartões',`${count} de ${MAX_CARDS} cartões. Saldo, fatura e lançamentos de cada um são separados.`,
+    `<div class="table-wrap"><table><thead><tr><th scope="col">Cartão</th><th scope="col">Fechamento</th><th scope="col">Vencimento</th><th scope="col">Saldo inicial</th><th scope="col">Ações</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+    count<MAX_CARDS?`<button class="button primary" type="button" data-command="new-card">${icon('plus')} Adicionar cartão</button>`:'');
+}
+
+function cardDialog(card) {
+  if (!signedIn) {auth();return;}
+  showDialog(card?'Editar cartão':'Novo cartão',`
+    <label>Nome do cartão<input name="name" maxlength="40" required placeholder="Ex.: Nubank, Itaú, Inter" value="${escape(card?.name)}"></label>
+    <label>Dia de fechamento<input type="number" name="closeDay" min="1" max="31" required value="${card?.closeDay ?? 31}"></label>
+    <label>Dia de vencimento<input type="number" name="dueDay" min="1" max="31" required value="${card?.dueDay ?? 10}"></label>
+    <label>Saldo inicial da conta<input name="initialBalance" inputmode="decimal" required value="${String(card?.initialBalance ?? 0).replace('.',',')}"></label>
+    <p class="subtitle">Informe o saldo da conta antes do primeiro lançamento deste cartão. Mudar o ciclo vale para as próximas faturas; as já definidas mantêm suas datas.</p>`,
+    card?'Salvar':'Adicionar cartão',async form=>{
+      const name=String(form.get('name')).trim();
+      if (!name) throw new Error('Informe o nome do cartão.');
+      const body={name,closeDay:Number(form.get('closeDay')),dueDay:Number(form.get('dueDay')),initialBalance:numeric(form.get('initialBalance'))};
+      if (card) {
+        await api(`/cards/${card.id}`,'POST',body);
+        notice('Cartão atualizado.');
+      } else {
+        ({id:cardId}=await api('/cards','POST',body));
+        notice(`${name} adicionado. Ele já está selecionado.`);
+      }
+      reportData=null;
+      await refresh();
+    });
 }
 
 function showDialog(title, fields, submit, task, alternate) {
@@ -369,6 +488,7 @@ function entryDialog(entry) {
   const isDemo=!signedIn;
   const day=entry?.day ?? (month<=today.slice(0,7)?(month===today.slice(0,7)?today:`${month}-01`):today);
   showDialog(entry?'Editar lançamento':'Novo lançamento',`
+    <label>Cartão<select name="cardId">${optionList(dashboard.cards.map(card=>[String(card.id),card.name]),String(entry?.cardId ?? dashboard.cardId))}</select></label>
     <label>Tipo<select name="kind">${optionList([['EXPENSE','Despesa'],['INCOME','Receita']],entry?.kind)}</select></label>
     <label>Descrição<input name="description" maxlength="120" required value="${escape(entry?.description)}"></label>
     <label>Valor total em reais<input name="amount" inputmode="decimal" required placeholder="0,00" value="${entry?String(entry.purchaseAmount ?? entry.amount).replace('.',','):''}"></label>
@@ -390,7 +510,7 @@ function entryDialog(entry) {
       const installments=data.method==='CREDIT' ? Number(data.installments) : 1;
       const cents=Math.round(amount*100);
       if (cents<installments) throw new Error('Cada parcela precisa ter pelo menos um centavo.');
-      const draft={...data,id:entry?.id,amount,description,installments};
+      const draft={...data,id:entry?.id,cardId:Number(data.cardId),amount,description,installments};
       let entryMonth=data.day.slice(0,7);
       if (isDemo) {
         demoEntries ??= seedDemo();
@@ -408,10 +528,12 @@ function entryDialog(entry) {
       }
       if (entryMonth!==month) weekOffset=0;
       month=entryMonth;
-      notice('Lançamento salvo.');
+      const savedCard=dashboard.cards.find(card=>card.id===draft.cardId);
+      notice(draft.cardId!==dashboard.cardId && savedCard ? `Lançamento salvo em ${savedCard.name}.` : 'Lançamento salvo.');
+      if (signedIn) cardId=draft.cardId;
       await refresh();
     });
-  const {kind,method,installments,amount,day:purchaseDate}=$('modal-form').elements;
+  const {kind,method,installments,amount,day:purchaseDate,cardId:entryCard}=$('modal-form').elements;
   const invoicePreview=$('invoice-preview');
   let previewRequest=0;
   let firstInvoiceMonth;
@@ -432,7 +554,7 @@ function entryDialog(entry) {
     if (isDemo) {
       firstInvoiceMonth=purchaseDate.value.slice(0,7);
     } else {
-      const params=new URLSearchParams({day:purchaseDate.value});
+      const params=new URLSearchParams({day:purchaseDate.value,card:entryCard.value});
       if (entry) params.set('id',entry.id);
       try {
         const {month}=await api(`/card/preview?${params}`);
@@ -470,6 +592,7 @@ function entryDialog(entry) {
   installments.onchange=()=>{updateInstallments();showInvoiceMonths();};
   amount.oninput=updateInstallments;
   purchaseDate.onchange=updateInvoiceMonths;
+  entryCard.onchange=updateInvoiceMonths;
   kind.onchange();
 }
 
@@ -506,12 +629,25 @@ $('month').onchange=event=>{
   notice();
   refresh();
 };
+function selectCard(id) {
+  cardId=id;
+  weekOffset=0;
+  dashboard=null;
+  $('view').innerHTML='<p class="empty">Carregando cartão…</p>';
+  notice();
+  refresh();
+}
+$('card').onchange=event=>{
+  if (!signedIn) return;
+  selectCard(Number(event.target.value));
+};
 $('session-action').onclick=()=>{
   if (!signedIn) {auth();return;}
   showDialog('Sair da conta','<p>Encerre esta sessão no navegador.</p>','Sair',async()=>{
     await api('/logout','POST');
     csrf='';
     signedIn=false;
+    resetCards();
     filters={search:'',category:'',method:''};
     notice();
     await refresh();
@@ -530,7 +666,35 @@ $('view').onclick=event=>{
   if(button.dataset.command==='print'){window.print();return;}
   if(!dashboard) return;
   const entry=dashboard.entries.find(item=>String(item.id)===button.dataset.id);
+  const card=dashboard.cards.find(item=>String(item.id)===button.dataset.id);
   switch(button.dataset.command) {
+    case 'report-all':
+      reportCards=dashboard.cards.map(item=>item.id);
+      render();
+      break;
+    case 'new-card':
+      cardDialog();
+      break;
+    case 'edit-card':
+      if(card) cardDialog(card);
+      break;
+    case 'use-card':
+      if(card) {
+        selectCard(card.id);
+        location.hash='visao';
+      }
+      break;
+    case 'delete-card':
+      if(!signedIn){auth();return;}
+      if(!card) return;
+      showDialog('Excluir cartão',`<p>Excluir o cartão ${escape(card.name)}? Só é possível excluir um cartão sem lançamentos nem faturas pagas.</p>`,'Excluir',async()=>{
+        await api(`/cards/${card.id}`,'DELETE');
+        if(card.id===dashboard.cardId) cardId=null;
+        reportCards=reportCards?.filter(id=>id!==card.id) ?? null;
+        notice('Cartão excluído.');
+        await refresh();
+      });
+      break;
     case 'edit':
       if(entry) entryDialog(entry);
       break;
@@ -546,7 +710,7 @@ $('view').onclick=event=>{
     case 'balance':
       if(!signedIn){auth();return;}
       showDialog('Ajustar saldo inicial',`<label>Saldo antes do primeiro lançamento<input name="amount" inputmode="decimal" required value="${String(dashboard.initialBalance).replace('.',',')}"></label>`,'Salvar',async form=>{
-        await api('/balance','POST',{amount:numeric(form.get('amount'))});notice('Saldo inicial atualizado.');await refresh();
+        await api(`/balance?${cardQuery()}`,'POST',{amount:numeric(form.get('amount'))});notice('Saldo inicial atualizado.');await refresh();
       });
       break;
     case 'card':
@@ -556,17 +720,24 @@ $('view').onclick=event=>{
         <label>Dia de fechamento<input type="number" name="closeDay" min="1" max="31" required value="${dashboard.card.closeDay}"></label>
         <label>Dia de vencimento<input type="number" name="dueDay" min="1" max="31" required value="${dashboard.card.dueDay}"></label>`,
         'Salvar',async form=>{
-          await api('/card','POST',{closeDay:Number(form.get('closeDay')),dueDay:Number(form.get('dueDay'))});
+          await api(`/card?${cardQuery()}`,'POST',{closeDay:Number(form.get('closeDay')),dueDay:Number(form.get('dueDay'))});
           notice('Configuração salva para os próximos ciclos.');await refresh();
         });
       break;
     case 'pay':
       if(!signedIn){auth();return;}
       showDialog('Registrar pagamento',`<p>Registre o pagamento de ${money(dashboard.invoice)} com a data de hoje.</p>`,'Registrar',async()=>{
-        await api(`/invoice/pay?month=${encodeURIComponent(month)}`,'POST');notice('Pagamento registrado.');await refresh();
+        await api(`/invoice/pay?month=${encodeURIComponent(month)}&${cardQuery()}`,'POST');notice('Pagamento registrado.');await refresh();
       });
       break;
   }
+};
+$('view').onchange=event=>{
+  if(event.target.name!=='report-card' || !dashboard) return;
+  const checked=[...$('view').querySelectorAll('input[name="report-card"]:checked')].map(input=>Number(input.value));
+  notice(checked.length ? '' : 'Selecione pelo menos um cartão.');
+  reportCards=checked.length ? checked : [dashboard.cardId];
+  render();
 };
 window.addEventListener('hashchange',()=>{notice();render();});
 window.addEventListener('pagehide',()=>{

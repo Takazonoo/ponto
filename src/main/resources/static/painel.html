@@ -16,6 +16,7 @@
     <a href="#conta" data-view="conta"><i data-icon="wallet"></i>Minha conta</a>
     <a href="#fatura" data-view="fatura"><i data-icon="card"></i>Fatura do cartão</a>
     <a href="#relatorios" data-view="relatorios"><i data-icon="chart"></i>Relatórios</a>
+    <a href="#cartoes" data-view="cartoes"><i data-icon="card"></i>Cartões</a>
   </nav>
   <div class="header-account">
     <button type="button" class="profile" id="session-action" aria-label="Entrar ou criar conta"><span class="avatar" id="avatar">P</span><span id="profile-name">Entrar</span></button>
@@ -25,7 +26,7 @@
   <div class="content">
     <div class="intro">
       <div><div id="demo-tag" class="demo-tag">Modo demonstração</div><h1 id="page-title">Visão geral</h1><p id="page-description">Acompanhe seu dinheiro em um só lugar.</p></div>
-      <div class="actions"><label class="period"><i data-icon="calendar"></i><span id="month-label"></span><input type="month" id="month" aria-label="Selecionar mês"></label><button class="button primary" id="add"><i data-icon="plus"></i>Novo lançamento</button></div>
+      <div class="actions"><label class="period card-picker"><i data-icon="card"></i><select id="card" aria-label="Selecionar cartão"></select></label><label class="period"><i data-icon="calendar"></i><span id="month-label"></span><input type="month" id="month" aria-label="Selecionar mês"></label><button class="button primary" id="add"><i data-icon="plus"></i>Novo lançamento</button></div>
     </div>
     <div id="notice" role="status" hidden></div>
     <div id="view" aria-live="polite"></div>

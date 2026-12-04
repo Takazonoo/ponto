@@ -28,11 +28,11 @@ from (
   union
   select owner_id, period from invoice_payments
 ) as existing
-on conflict (owner_id, period) do nothing;
+where not exists (select 1 from invoice_cycles c where c.owner_id = existing.owner_id and c.period = existing.period)
+on conflict do nothing;
 
+-- A chave entre lançamento e ciclo da fatura é definida por cartão em multiple-cards.sql.
 alter table entries drop constraint if exists entries_card_cycle;
-alter table entries add constraint entries_card_cycle foreign key (owner_id, invoice_period)
-  references invoice_cycles(owner_id, period);
 alter table entries drop constraint if exists entries_installment_shape;
 alter table entries add constraint entries_installment_shape check (
   (invoice_period is null or method = 'CREDIT')
